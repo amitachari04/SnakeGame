@@ -8,9 +8,9 @@ pipeline{
 
     environment {
         IMAGE_NAME = "amitachari/snake-game-devsecops:${GIT_COMMIT}"
-        AWS_REGION = "ap-northeast-1"
-        CLSUTER_NAME = "itkannadigaru-cluster"
-        NAMESPACE = "itkannadigaru"
+        AWS_REGION = "ap-south-1"
+        CLUSTER_NAME = "itkannadigaru-cluster"
+        NAMESPACE = "devops"
     }
 
     stages{
@@ -130,7 +130,7 @@ pipeline{
 
         stage('update k8 cluster'){
             steps{
-                sh 'aws eks update-kubeconfig --region ${AWS_REGION} --name ${CLSUTER_NAME}'
+                sh 'aws eks update-kubeconfig --region ${AWS_REGION} --name ${CLUSTER_NAME}'
             }
         }
         stage('OPA-kubernetes'){
@@ -139,13 +139,21 @@ pipeline{
             }
         }
 
-        stage('Deployment'){
-            steps{
-                withKubeConfig(caCertificate: '', clusterName: 'itkannadigaru-cluster', contextName: '', credentialsId: 'kube', namespace: 'itkannadigaru', restrictKubeConfigAccess: false, serverUrl: 'https://D09E59145AE133DC9671C3E749C73154.gr7.ap-northeast-1.eks.amazonaws.com') {
-                    sh " sed -i 's|replace|${IMAGE_NAME}|g' deployment.yml "
-                    sh " kubectl apply -f deployment.yml -n ${NAMESPACE}"
+        stage('Deployment') {
+            steps {
+                withKubeConfig(
+                    credentialsId: 'kube',
+                    namespace: 'devops',
+                    restrictKubeConfigAccess: true
+                ) {
+                    sh '''
+                        sed -i "s|replace|${IMAGE_NAME}|g" deployment.yml
+
+                        kubectl apply -f deployment.yml -n ${NAMESPACE}
+                    '''
                 }
             }
         }
+
     }
 }
