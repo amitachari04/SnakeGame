@@ -5,10 +5,18 @@ pipeline{
         jdk 'java-17'
         maven 'maven'
     }
+
+    environment {
+        IMAGE_NAME = "amitachari/snake-game-devsecops:${GIT_COMMIT}"
+        AWS_REGION = "ap-northeast-1"
+        CLSUTER_NAME = "itkannadigaru-cluster"
+        NAMESPACE = "itkannadigaru"
+    }
+
     stages{
        stage('Git Checkout') {
             steps {
-                git url: 'https://github.com/ManojKRISHNAPPA/SnakeGame.git', branch: 'main'
+                git url: 'https://github.com/amitachari/SnakeGame.git', branch: 'main'
             }
         }
 
@@ -20,24 +28,24 @@ pipeline{
             }
         }
 
-        // stage('Test & coverage') {
-        //     steps {
-        //         sh '''
-        //             mvn clean test jacoco:report
-        //         '''
-        //     }
+        stage('Test & coverage') {
+            steps {
+                sh '''
+                    mvn clean test jacoco:report
+                '''
+            }
 
-        //     post {
-        //         always {
-        //             jacoco(
-        //                 execPattern: 'target/jacoco.exec',
-        //                 classPattern: 'target/classes',
-        //                 sourcePattern: 'src/main/java',
-        //                 exclusionPattern: ''
-        //             )
-        //         }
-        //     }
-        // }
+            post {
+                always {
+                    jacoco(
+                        execPattern: 'target/jacoco.exec',
+                        classPattern: 'target/classes',
+                        sourcePattern: 'src/main/java',
+                        exclusionPattern: ''
+                    )
+                }
+            }
+        }
 
         // stage('SonarQube'){
         //     steps{
@@ -50,28 +58,94 @@ pipeline{
         //     }
         // }
 
-        // stage('Sonar-qube-auth'){
-        //     steps{
-        //         withSonarQubeEnv('SonarQube') {
-        //             sh '''
-        //                 mvn clean package org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
-        //             '''
-        //             }
-        //     }
-        // }
+        stage('Sonar-qube-auth'){
+            steps{
+                withSonarQubeEnv('SonarQube') {
+                    sh '''
+                        mvn clean package org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+                    '''
+                    }
+            }
+        }
 
-        // stage('Quality Gate') {
-        //     steps {
-        //         timeout(time: 2, unit: 'MINUTES') {
-        //             waitForQualityGate abortPipeline: true
-        //         }
-        //     }
-        // }
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 2, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
 
         stage('depedency-chck/vulnarablescan'){
             steps {
                 sh 'mvn org.owasp:dependency-check-maven:check -Dformat=ALL'
              }
+        }
+
+        stage('Base-image-scan and OPA-rules'){
+            parallel{
+                stage('Trivy base image'){
+                        steps{
+                            sh 'bash trivy-docker-image-scan.sh'
+                        }
+                }
+
+                stage('OPA-confest rules'){
+                    steps{
+                        sh 'docker run --rm -v $(pwd):/project openpolicyagent/conftest test --policy dockerfile-security.rego Dockerfile'
+                    }
+                }
+
+                stage('Docker Image build'){
+                    steps{
+                        sh '''
+                            printenv
+                            docker build -t ${IMAGE_NAME} .
+                        '''
+                    }
+                }
+            }
+
+        }
+
+        stage('Login to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'docker-hub-creds',
+                    usernameVariable: 'DOCKER_USERNAME',
+                    passwordVariable: 'DOCKER_PASSWORD'
+                )]) {
+                    sh "echo $DOCKER_PASSWORD | docker login -u $DOCKER_USERNAME --password-stdin"
+                }
+            }
+        }
+
+        stage('Docker-push'){
+            steps{
+                sh '''
+                    docker push ${IMAGE_NAME}
+                '''
+            }
+        }
+
+        stage('update k8 cluster'){
+            steps{
+                sh 'aws eks update-kubeconfig --region ${AWS_REGION} --name ${CLSUTER_NAME}'
+            }
+        }
+        stage('OPA-kubernetes'){
+            steps{
+                sh 'docker run --rm -v $(pwd):/project openpolicyagent/conftest test --policy opa-k8s-security.rego deployment.yml'
+            }
+        }
+
+        stage('Deployment'){
+            steps{
+                withKubeConfig(caCertificate: '', clusterName: 'itkannadigaru-cluster', contextName: '', credentialsId: 'kube', namespace: 'itkannadigaru', restrictKubeConfigAccess: false, serverUrl: 'https://D09E59145AE133DC9671C3E749C73154.gr7.ap-northeast-1.eks.amazonaws.com') {
+                    sh " sed -i 's|replace|${IMAGE_NAME}|g' deployment.yml "
+                    sh " kubectl apply -f deployment.yml -n ${NAMESPACE}"
+                }
+            }
         }
     }
 }
