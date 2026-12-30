@@ -1,5 +1,5 @@
 resource "aws_s3_bucket" "tf_state" {
-  bucket = "ecommerce-infra-statefile-backup"
+  bucket = "ecommerce-infra-statefile-637648140007"
   force_destroy = true
 }
 
