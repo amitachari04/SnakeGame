@@ -22,7 +22,7 @@ pipeline {
             steps {
                 script {
                     dir('terraform') {
-                        git url: 'https://github.com/amitachari-devops-ecommerce/Infrastructure.git', branch: 'main'
+                        git url: 'https://github.com/amitachari04/SnakeGame.git', branch: 'terraform'
                     }
                 }
             }
