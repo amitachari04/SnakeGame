@@ -41,7 +41,7 @@ This repository provisions a production-ready AWS infrastructure using Terraform
   └─────────────────────────────────────────────────────────┘
 
   S3 Bucket         → itkannadigaru-infra-statefile-backup
-  DynamoDB Table    → itkannadigaru-terraform-locks
+  S3 Lock File      → Stored alongside each state file
   EKS Cluster       → itkannadigaru
 ```
 
@@ -51,7 +51,7 @@ This repository provisions a production-ready AWS infrastructure using Terraform
 
 ```
 InfraStructure/
-├── 0-bootstrap/                  # Remote backend (S3 + DynamoDB)
+├── 0-bootstrap/                  # Remote backend (S3)
 │   ├── main.tf
 │   ├── providers.tf
 │   └── outputs.tf
@@ -92,17 +92,15 @@ Creates the remote backend infrastructure that all other layers use to store the
 | `aws_s3_bucket_versioning` | same bucket | Keeps history of state — allows rollback |
 | `aws_s3_bucket_server_side_encryption_configuration` | same bucket | Encrypts state files at rest (AES256) |
 | `aws_s3_bucket_public_access_block` | same bucket | Blocks all public access to state files |
-| `aws_dynamodb_table` | `itkannadigaru-terraform-locks` | Prevents concurrent terraform applies |
 
 ### Why This Runs First
-Layers 1 and 2 both declare an S3 backend. The bucket and DynamoDB table **must already exist** before `terraform init` can run on those layers. Bootstrap creates them.
+Layers 1 and 2 both declare an S3 backend. The bucket **must already exist** before `terraform init` can run on those layers. Bootstrap creates it.
 
 ### Outputs
 
 | Output | Value |
 |---|---|
 | `tf_state_bucket` | Name of the S3 bucket |
-| `tf_lock_table` | Name of the DynamoDB table |
 
 ---
 
@@ -245,27 +243,27 @@ Storing state in S3 solves all of this.
 | 1-network | `itkannadigaru/1-network/terraform.tfstate` |
 | 2-eks | `itkannadigaru/2-eks/terraform.tfstate` |
 
-### Why DynamoDB Locking?
+### S3 Native State Locking
 
 When two `terraform apply` runs happen at the same time (two developers, two pipeline triggers), they both read the same state file and start writing changes. This causes **state corruption**.
 
-DynamoDB acts as a distributed lock:
+Terraform uses an S3 lock file (`.tflock`) next to each state file:
 
 ```
 Pipeline Run #1 starts apply
-  → Acquires lock in DynamoDB (LockID written)
+  → Acquires the S3 lock file
   → Makes infrastructure changes
   → Releases lock when done
 
 Pipeline Run #2 starts at the same time
   → Tries to acquire lock
-  → Lock already held by Run #1
+  → Lock file already held by Run #1
   → Errors: "state is locked" — safely blocked
 
 Run #1 finishes → lock released → Run #2 can proceed
 ```
 
-DynamoDB table used across all layers: `itkannadigaru-terraform-locks`
+The S3 backend must have `use_lockfile = true`; Terraform 1.10 or later is required. The AWS identity running Terraform needs permission to create, read, and delete the `.tflock` objects in the state bucket.
 
 ---
 
@@ -414,6 +412,6 @@ Destroy: 0-bootstrap  → removes S3 bucket and DynamoDB last
 | VPC CIDR | `10.0.0.0/16` |
 | Availability Zones | `us-west-2a`, `us-west-2b` |
 | S3 State Bucket | `itkannadigaru-infra-statefile-backup` |
-| DynamoDB Lock Table | `itkannadigaru-terraform-locks` |
+| State Locking | S3 lock files (`use_lockfile = true`) |
 | Node Instance Type | `c7i-flex.large` |
 | Node Count | min: 1, desired: 2, max: 3 |
