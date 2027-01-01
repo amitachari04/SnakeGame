@@ -1,2 +1,2 @@
 test1
-hi from manoj
+hi from Amit
